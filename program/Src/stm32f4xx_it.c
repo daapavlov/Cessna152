@@ -11,9 +11,9 @@
 extern CAN_HandleTypeDef hcan1;
 extern UART_HandleTypeDef huart1;
 extern TIM_HandleTypeDef htim9;
-uint8_t TIM4_CallBack(void);
-uint8_t TIM5_CallBack(void);
-uint8_t TIM7_CallBack(void);
+extern uint8_t TIM4_CallBack(void);
+extern uint8_t TIM5_CallBack(void);
+extern uint8_t TIM7_CallBack(void);
 /******************************************************************************/
 /*            Cortex-M4 Processor Interruption and Exception Handlers         */ 
 /******************************************************************************/
@@ -33,6 +33,11 @@ void TIM2_IRQHandler(void)
 	{
 		TIM2->SR &= ~TIM_SR_UIF;  //Сбросим флаг прерывания
 	}
+    else 
+    {
+        
+    }
+
 }
 void TIM3_IRQHandler(void)
 {

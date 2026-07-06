@@ -17,9 +17,11 @@ D:\CIAM\Cessna_152\program\HAL\Inc
 -I
 D:\CIAM\Cessna_152\program\Inc
 -I
-D:\CIAM\Cessna_152\program\modbus\include
+D:\CIAM\Cessna_152\program\modbus
 -I
 D:\CIAM\Cessna_152\program\modbus\functions
+-I
+D:\CIAM\Cessna_152\program\modbus\include
 -I
 D:\CIAM\Cessna_152\program\modbus\port
 -I
@@ -37,9 +39,11 @@ D:\CIAM\Cessna_152\program\HAL\Inc
 -I
 D:\CIAM\Cessna_152\program\Inc
 -I
-D:\CIAM\Cessna_152\program\modbus\include
+D:\CIAM\Cessna_152\program\modbus
 -I
 D:\CIAM\Cessna_152\program\modbus\functions
+-I
+D:\CIAM\Cessna_152\program\modbus\include
 -I
 D:\CIAM\Cessna_152\program\modbus\port
 -I

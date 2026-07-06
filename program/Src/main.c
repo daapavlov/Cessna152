@@ -13,14 +13,22 @@
 #define Prem_ON          0U //разрешения, приходящие через опторазвязку (инвертированный сигнал)
 #define Prem_OFF         1U
 
+#define Agr_On          1U
+#define Agr_Off         0U
+
+//дерективы записи ШИМ в канал таймера соответствующий агрегату
 #define PWM_STG(x)  TIM2->CCR1 = x
 #define PWM_PV(x)   TIM2->CCR2 = x
 #define PWM_PN(x)   TIM2->CCR3 = x
 #define PWM_NP(x)   TIM2->CCR4 = x
 #define PWM_VO(x)   TIM3->CCR1 = x
 
-#define UstPWMSTG       1500
-#define Pm_fact_norm     300
+#define UstPWMSTG       1500 //деректива уставки по максимальному сигналу СТГ
+#define Pm_fact_norm    300  //деректива уставки давления масла в тракте двигателя
+
+#define SectorFlash_5   0x08020000u  //Один сектор 128 кбайта или 8000 полуслов 16 бит
+#define SectorFlash_6   0x08040000u
+#define SectorFlash_7   0x08060000u
 /* Private variables ---------------------------------------------------------*/
 CAN_HandleTypeDef hcan1;
 CAN_TxHeaderTypeDef TxHeader;
@@ -55,7 +63,8 @@ uint8_t TIM7_CallBack(void);
 void ADC1_Init();
 uint16_t ReadADC1_channel0();
 float PID(uint16_t input, uint16_t setpoint, uint16_t pKp,  uint16_t pKd, uint16_t pKi ,uint16_t min, uint16_t max, uint16_t I_max, uint16_t I_min, float dt);
-
+void Flash_Write(uint32_t StartSectorAddress, uint8_t Sector, uint16_t* Data, uint16_t quntity);
+void Flash_Read(uint32_t StartSectorAddress, uint16_t* Data, uint16_t number_of_words);
 /* USER CODE BEGIN PFP */
 /* Private function prototypes -----------------------------------------------*/
 
@@ -63,23 +72,23 @@ float PID(uint16_t input, uint16_t setpoint, uint16_t pKp,  uint16_t pKd, uint16
 
 /* USER CODE BEGIN 0 */
 #define QuntityFilterRUD    20
-uint16_t CounterFilterRUD=0;
-uint16_t ArrayADC_RUD[QuntityFilterRUD];
-uint16_t MAXvariableADC=3955;
-uint16_t DedZoneMinRUD=0, DedZoneMaxRUD=100;
-
-uint8_t bitPin=0;
-uint16_t RUD=0, RUD_fact=0;
-uint8_t TxData[8] = {0xFF,0x00,0xFF,0xFF,0x00,0xFF,0xFF,0xFF};//буфер для передачи в can
-uint8_t RxData[8]={0,0,0};//буфер для получения из can
+static uint16_t CounterFilterRUD=0;
+static uint16_t ArrayADC_RUD[QuntityFilterRUD];
+static uint16_t RUD=0, RUD_fact=0;
+static uint8_t TxData[8] = {
+    0xFF,0x00,0xFF,0xFF,0x00,0xFF,0xFF,0xFF
+};//буфер для передачи в can
+static uint8_t RxData[8] = {
+    0,0,0,0,0,0,0,0
+};//буфер для получения из can
 uint32_t u_TxMailbox = 0;
 uint8_t status_button_start_callback=0;//помогает последовательно по таймеру выполнять события
 uint8_t counterCallBack_timeExpectation=0;
-#define MaxtimeExpectation  4U //50ms*4=200ms
-uint8_t FLAG_Successful_Launch=0;
+#define MaxtimeExpectation  4U //100ms*4=400ms
+static uint8_t FLAG_Successful_Launch=0;
 uint16_t PressureOil_ust=301, PressureOil_fact=301;//давление масла в тракте двигателя, берем из CAN
 uint16_t PID_Kp=1,  PID_Kd=0, PID_Ki=0 ,PID_min=1000, PID_max=2200, PID_maxI=0, PID_minI=0;
-float PreError=0, Integral=0, Derevative=0;
+static float PreError=0, Integral=0, Derevative=0;
 typedef enum //номера нужны для чтения разрешающего сигнала от тумблеров
 {
     AGR_PN   =   1,
@@ -96,32 +105,38 @@ uint16_t SetPWM_agr(Agregate_Name name, uint16_t setPWM);//функция уст
 #define REG_ADRESS_INPUT_START	1 //НАЧАЛЬНЫЙ АДРЕСС РЕГИСТРОВ
 #define REG_INPUT_NUMBER_REGS	30 //КОЛИЧЕСВТО РЕГИСТРОВ
 static USHORT usRegAdressInputStart = REG_ADRESS_INPUT_START;
-static USHORT usRegAnalog[REG_INPUT_NUMBER_REGS]={
-    /*[0]=*/    0,      //Текущее значение потенциометра в битах
-    /*[1]=*/    4000,   //Верхняя уставка потенциометра в битах соответствует 100% РУД
-    /*[2]=*/    20,      //Нижняя уставка потенциометра в битах соответствует 0% РУД
-    /*[3]=*/    0,      //PID out
-    /*[4]=*/    0,      //Значение PWM сигнала к контроллеру НП
-    /*[5]=*/    100,    //KP
-    /*[6]=*/    0,      //KI
-    /*[7]=*/    0,      //KD
-    /*[8]=*/    1000,   //PID_min
-    /*[9]=*/    2200,   //PID_max
-    /*[10]=*/   0,      //Integral_min
-    /*[11]=*/   0,      //Integral_max
-    /*[12]=*/   0,      //PWM PN
-    /*[13]=*/   0,      //PWM PV
-    /*[14]=*/   0,      //PWM NP
-    /*[15]=*/   0,      //PWM VO
-    /*[16]=*/   0,      //Pm eng
-    /*   */
-    /*[20]=*/   0,      //PWM STG
-    
-};     
-uint8_t ffd=0;
+static USHORT usRegAnalog[REG_INPUT_NUMBER_REGS]={0};
+    /*[0]=Текущее значение потенциометра в битах
+    *[1]=Верхняя уставка потенциометра в битах соответствует 100% РУД
+    *[2]=Нижняя уставка потенциометра в битах соответствует 0% РУД
+    *[3]=PID out
+    *[4]=Значение PWM сигнала к контроллеру НП
+    *[5]=KP
+    *[6]=KI//315
+    *[7]=KD
+    *[8]=PID_min
+    *[9]=PID_max
+    *[10]=Integral_min
+    *[11]=Integral_max
+    *[12]=PWM PN
+    *[13]=PWM PV
+    *[14]=PWM NP
+    *[15]=PWM VO
+    *[16]=Значение Pm
+    *[17]=Время ожидания давления, сек
+    *[18]=Уставка ШИМ НП без ПИД
+    *[19]=Разрешение работы ПИД
+    *[20]=PWM STG 
+    *[21]
+    *[22]=Время нарастания ШИП СТГ
+    *[23]=Время ожидания запуска, сек
+    *...
+    *[29]=Функция сохранить
+    */
 /* USER CODE END 0 */
 
-
+static uint16_t DataFalshMemory[REG_INPUT_NUMBER_REGS];
+static uint16_t TimeWorkNP=0;//Переменная для запоминания установки времени работы маслонасоса когда без ПИД
 int main(void)
 {
   HAL_Init();
@@ -150,7 +165,11 @@ int main(void)
   HAL_CAN_Start(&hcan1);
   HAL_CAN_ActivateNotification(&hcan1, CAN_IT_RX_FIFO1_MSG_PENDING | CAN_IT_ERROR | CAN_IT_BUSOFF | CAN_IT_LAST_ERROR_CODE);
   
-  
+  Flash_Read(SectorFlash_7, DataFalshMemory, REG_INPUT_NUMBER_REGS);
+  for(uint16_t i=0; i<REG_INPUT_NUMBER_REGS; i++)
+  {
+      usRegAnalog[i]=DataFalshMemory[i];
+  }
   //Пересылка структур с настройками для ModBus
   MT_PORT_SetTimerModule(&htim9);
   MT_PORT_SetUartModule(&huart1);
@@ -169,6 +188,7 @@ int main(void)
   PWM_VO(800);
   TIM7_Init();
   SetPin_C(5, 0); //Лампа on
+  
   /* USER CODE END 2 */
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -179,8 +199,44 @@ int main(void)
   /* USER CODE END 3 */
 
 }
-uint8_t TIM7_CallBack()//Функция обработки таймера основных алгоритмов включения агрегатов 50мс
+void Flash_Write(uint32_t StartSectorAddress, uint8_t Sector, uint16_t* Data, uint16_t quntity)
 {
+    
+    HAL_FLASH_Unlock(); //Разблокируем доступ для работы с памятью.
+    FLASH_EraseInitTypeDef EraseInitStruct;
+    uint32_t SectorError;
+    EraseInitStruct.TypeErase   = FLASH_TYPEERASE_SECTORS;
+    EraseInitStruct.Sector      = Sector;
+    EraseInitStruct.NbSectors   = 1;
+    EraseInitStruct.VoltageRange = FLASH_VOLTAGE_RANGE_3;
+
+    if (HAL_FLASHEx_Erase(&EraseInitStruct, &SectorError) != HAL_OK)
+    {
+        // Обработка ошибки стирания
+        HAL_FLASH_Lock();
+        return;
+    }
+    for (int i = 0; i < quntity; i++)
+    {
+        HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, StartSectorAddress, Data[i]);
+        StartSectorAddress += 2; // Переходим к следующему адресу (4 байта для слова)
+    }
+    HAL_FLASH_Lock();
+}
+
+void Flash_Read(uint32_t StartSectorAddress, uint16_t* Data, uint16_t number_of_words)
+{
+    volatile uint16_t DataBuffer=0;
+    for (uint16_t i = 0; i<number_of_words; i++)
+    {
+        Data[i]= *(volatile uint16_t *)StartSectorAddress;
+        StartSectorAddress += 2;
+    }
+}
+uint8_t TIM7_CallBack()//Функция обработки таймера алгоритмов включения агрегатов - 100мс
+{
+    PWM_PN(SetPWM_agr(AGR_PN, 2200));//включает помпу сразу, как включается питание и тумблер помпы
+    
   if(ReadPin_C(0)==Prem_ON) //Нажата кнопкка пуск
   {
       switch(status_button_start_callback)
@@ -189,7 +245,7 @@ uint8_t TIM7_CallBack()//Функция обработки таймера осн
           {   
               if(FLAG_Successful_Launch==0)
               {
-                  //кнопка наджата, ждем 50мс для антидребезга
+                  //кнопка наджата, ждем 100мс для антидребезга
                  status_button_start_callback=1; 
               }
               
@@ -201,16 +257,37 @@ uint8_t TIM7_CallBack()//Функция обработки таймера осн
              counterCallBack_timeExpectation+=1;
              if(counterCallBack_timeExpectation>=MaxtimeExpectation)
              {
-                 //ждем 200мс
+                 //ждем 400мс
                 counterCallBack_timeExpectation=0;
-                status_button_start_callback=2; 
+                status_button_start_callback=3;//2 
              }
 
           }break;
-          case 2:
+          /*case 2:
           {
+             PWM_PN(SetPWM_agr(AGR_PN, 2200));
+             counterCallBack_timeExpectation+=1;
+             if(counterCallBack_timeExpectation>=MaxtimeExpectation)
+             {
+                counterCallBack_timeExpectation=0;
+                status_button_start_callback=3; 
+             }
+          }break;*/
+          case 3:
+          {
+              PWM_PV(SetPWM_agr(AGR_PV, 2200));
+              counterCallBack_timeExpectation+=1;
+              if(counterCallBack_timeExpectation>=MaxtimeExpectation)
+              {
+                  counterCallBack_timeExpectation=0;
+                  status_button_start_callback=4; 
+              }
+          }break;
+          case 4:
+          {
+              uint16_t MaxTime=MaxtimeExpectation;
               //уставка максла 300кПа задаем значение//?
-             if(ReadPin_C(8)==Prem_ON)
+             if(ReadPin_C(8)==Prem_ON && usRegAnalog[19]==1)
              {
                  //если зажигание включено, то выставляем уставку для пид
                 usRegAnalog[3]=Pm_fact_norm; //выдаем уставку по маслу на ПИД
@@ -218,91 +295,102 @@ uint8_t TIM7_CallBack()//Функция обработки таймера осн
              else
              {
                 //если зажигание выкл, просто ставим 1200 сигнал контроллеру
-                PWM_NP(SetPWM_agr(AGR_NP, 1200));
+                PWM_NP(SetPWM_agr(AGR_NP, usRegAnalog[18]));
+                if(ReadPin_C(AGR_STG)==Agr_On)
+                {
+                    MaxTime=usRegAnalog[17]*10;// 10сек/0.05сек=200
+                }  
              }
              
              counterCallBack_timeExpectation+=1;
-             if(counterCallBack_timeExpectation>=MaxtimeExpectation)
+             if(counterCallBack_timeExpectation>=MaxTime)
              {
-                 //ждем 200мс
+                 //ждем 400мс
+                //usRegAnalog[17]=MaxTime;
                 counterCallBack_timeExpectation=0;
-                status_button_start_callback=3; 
+                status_button_start_callback=5; 
              }
-          }break;
-          case 3:
-          {
-             PWM_PN(SetPWM_agr(AGR_PN, 2200));
-             counterCallBack_timeExpectation+=1;
-             if(counterCallBack_timeExpectation>=MaxtimeExpectation)
-             {
-                counterCallBack_timeExpectation=0;
-                status_button_start_callback=4; 
-             }
-          }break;
-          case 4:
-          {
-              PWM_PV(SetPWM_agr(AGR_PV, 2200));
-              counterCallBack_timeExpectation+=1;
-              if(counterCallBack_timeExpectation>=MaxtimeExpectation)
-              {
-                  counterCallBack_timeExpectation=0;
-                  status_button_start_callback=5; 
-              }
           }break;
           case 5:
           {
-              //здесь будет обработка стг
-              if((usRegAnalog[14]>1050) && ReadPin_C(AGR_STG)==Prem_ON)
+              if(ReadPin_C(AGR_STG)==Agr_On)
               {
-                  // 2сек/0.05сек=40
-                  counterCallBack_timeExpectation+=1;
-                  uint16_t stgPWM=counterCallBack_timeExpectation*(UstPWMSTG-800)/40+800;
-                  if(stgPWM>UstPWMSTG)
+                  uint16_t TimeStart = usRegAnalog[22]*10;
+                  //здесь будет обработка стг
+                  if(ReadPin_C(8)==Prem_ON)//читаем включено ли зажигание
                   {
-                      stgPWM=UstPWMSTG;
+                      if(usRegAnalog[16]>=(Pm_fact_norm*0.9))
+                      {
+                            // 2сек/0.1сек=20
+                            counterCallBack_timeExpectation+=1;
+                            uint16_t stgPWM=800+counterCallBack_timeExpectation*(UstPWMSTG-800)/(usRegAnalog[22]*10);
+                            if(stgPWM>UstPWMSTG)
+                            {
+                                stgPWM=UstPWMSTG;
+                            }
+                            if(usRegAnalog[20]>=UstPWMSTG)
+                            {
+                                //Если у нас холодная прокрутка и в этот кейс попадает каждый период работы, чтобы не сбрасывать сигнал
+                                stgPWM = UstPWMSTG;
+                            }
+                            PWM_STG(SetPWM_agr(AGR_STG, stgPWM));
+                            if(counterCallBack_timeExpectation>TimeStart)//за 20 раз таймер дойдет до 2х секунд, которые требуются для плавного запуска
+                            {
+                                counterCallBack_timeExpectation=0;
+                                status_button_start_callback=6;
+                            }
+                      }
                   }
-                  if(usRegAnalog[20]>=UstPWMSTG)
+                  else
                   {
-                      //Если у нас холодная прокрутка и в этот кейс попадает каждый период работы, чтобы не сбрасывать сигнал
-                      stgPWM = UstPWMSTG;
-                  }
-                  PWM_STG(SetPWM_agr(AGR_STG, stgPWM));
-                  if(counterCallBack_timeExpectation>40)//за 40 раз таймер дойдет до 2х секунд, которые требуются для плавного запуска
-                  {
-                      counterCallBack_timeExpectation=0;
-                      status_button_start_callback=6;
+                      if(usRegAnalog[14]>=1000)
+                      {
+                            // 2сек/0.05сек=40
+                            counterCallBack_timeExpectation+=1;
+                            //uint16_t stgPWM=counterCallBack_timeExpectation*(UstPWMSTG-800)/40+800;
+                            uint16_t stgPWM=800+counterCallBack_timeExpectation*(UstPWMSTG-800)/(usRegAnalog[22]*10);
+                            if(stgPWM>UstPWMSTG)
+                            {
+                                stgPWM=UstPWMSTG;
+                            }
+                            if(usRegAnalog[20]>=UstPWMSTG)
+                            {
+                                //Если у нас холодная прокрутка и в этот кейс попадает каждый период работы, чтобы не сбрасывать сигнал
+                                stgPWM = UstPWMSTG;
+                            }
+                            PWM_STG(SetPWM_agr(AGR_STG, stgPWM));
+                            if(counterCallBack_timeExpectation>TimeStart)//за 20 раз таймер дойдет до 2х секунд, которые требуются для плавного запуска
+                            {
+                                counterCallBack_timeExpectation=0;
+                                status_button_start_callback=6;
+                            }
+                      }
                   }
               }
               else
               {
-                  status_button_start_callback=6;
+                  status_button_start_callback=0;
               }
           }break;
           case 6:
           {
-              
-              if(ReadPin_C(AGR_STG)==Prem_ON)  
-              {   //если включено разрешение работы стг
+              uint16_t Time = usRegAnalog[23]*10;//время ожидания
+              if(ReadPin_C(8)==Prem_ON)  
+              {   //если включено зажигание
                   counterCallBack_timeExpectation+=1;
-                  if(counterCallBack_timeExpectation>100)//за 100 раз таймер дойдет до 5х секунд, которые требуются для отработки запуска
+                  if(counterCallBack_timeExpectation>Time)//за 100 раз таймер дойдет до 10х секунд, которые требуются для отработки запуска
                   {                   
-                    counterCallBack_timeExpectation=0;
-                    status_button_start_callback=0;//возвращаемся в начальную позицию для вкл агргатов
-                    if(ReadPin_C(8)==Prem_ON && usRegAnalog[16]>Pm_fact_norm)
-                    {
-                       //если зажигание вкл. то и давление масла в норме считается что мотор за 5 сек запустился
-                       FLAG_Successful_Launch=1;
-                       SetPin_C(5, 1); //Лампа off 
-                       SetPin_C(7, 1); //Разреш реле off 
-                       PWM_STG(SetPWM_agr(AGR_STG, 2200)); //ручку генератора на максимум
-                    }                               
+                      counterCallBack_timeExpectation=0;
+                      status_button_start_callback=0;//возвращаемся в начальную позицию для вкл агргатов
+                     //если зажигание вкл. то считается что мотор за 5 сек запустился
+                     FLAG_Successful_Launch=1;
+                     SetPin_C(5, 1); //Лампа off 
+                     SetPin_C(7, 1); //Разреш реле off 
+                     PWM_STG(SetPWM_agr(AGR_STG, 2200)); //ручку генератора на максимум
+                                                   
                   }
               }
-              else
-              {
-                  counterCallBack_timeExpectation=0;//считается что тут проврека агрегатов без стг
-                  status_button_start_callback=0;//возвращаемся в начальную позицию для вкл агргатов
-              }
+
               //status_button_start_callback=0;
 
           }break;
@@ -313,13 +401,14 @@ uint8_t TIM7_CallBack()//Функция обработки таймера осн
   {
       if(status_button_start_callback!=0)
       {
+          uint16_t Time = usRegAnalog[21]*10;//время ожидания после неудачного запуска
           //если кнопка отпущена была в момент выполнения алгоритма запуска
           status_button_start_callback = 0xFF; //выставляем статус включения агрегатов в ошибку
           FLAG_Successful_Launch=0; //флаг запуска "не запуск"
           SetPin_C(7, 1); //Разрш реле off
           SetPin_C(5, 1); //Лампа off
           counterCallBack_timeExpectation+=1;
-          if(counterCallBack_timeExpectation>100)//за 100 раз таймер дойдет до 5х секунд для разрешения очередного включения
+          if(counterCallBack_timeExpectation>Time)//за 100 раз таймер дойдет до 5х секунд для разрешения очередного включения
           {
               //ожидаем 5 секунд
               counterCallBack_timeExpectation=0;
@@ -333,7 +422,7 @@ uint8_t TIM7_CallBack()//Функция обработки таймера осн
       {
         //если не выставлен флаг о запуске и не нажата кнопка то все сервосигналы в 800
           PWM_STG(SetPWM_agr(AGR_STG, 800));
-          PWM_PN(SetPWM_agr(AGR_PN, 800));
+          //PWM_PN(SetPWM_agr(AGR_PN, 800));
           PWM_PV(SetPWM_agr(AGR_PV, 800));
           PWM_NP(SetPWM_agr(AGR_NP, 800));
           usRegAnalog[3]=0;//уставка по давлению масла тоже в 0
@@ -346,7 +435,7 @@ uint8_t TIM7_CallBack()//Функция обработки таймера осн
           {
               //если после успешного запуска выключили зажигание
               PWM_STG(SetPWM_agr(AGR_STG, 800));
-              PWM_PN(SetPWM_agr(AGR_PN, 800));
+              //PWM_PN(SetPWM_agr(AGR_PN, 800));
               PWM_PV(SetPWM_agr(AGR_PV, 800));
               PWM_NP(SetPWM_agr(AGR_NP, 800));
               PWM_VO(SetPWM_agr(AGR_VO, 800));
@@ -356,7 +445,7 @@ uint8_t TIM7_CallBack()//Функция обработки таймера осн
           else
           {
               //PWM_STG(SetPWM_agr(AGR_STG, 2200));              
-              PWM_PN(SetPWM_agr(AGR_PN, 2200));
+              //PWM_PN(SetPWM_agr(AGR_PN, 2200));
               PWM_PV(SetPWM_agr(AGR_PV, 2200));
               //PWM_NP(SetPWM_agr(AGR_NP, 2200));
               PWM_VO(SetPWM_agr(AGR_VO, 2200));
@@ -374,19 +463,17 @@ float PID(uint16_t input, uint16_t setpoint, uint16_t pKp,  uint16_t pKd, uint16
 	float I=0.f;
 	float D=0.f;
 	float out=0;
-    float Kp=pKp/100.f;
-    float Kd=pKd/100.f;
-    float Ki=pKi/100.f;
-    float minI = I_min/100.f;
-    float maxI = I_max/100.f;
+    float Kp=(float)(pKp/100.f);
+    float Kd=(float)(pKd/100.f);
+    float Ki=(float)(pKi/100.f);
+    float minI = (float)(I_min);
+    float maxI = (float)(I_max);
 	float in = (float) input;
 	float set = (float) setpoint;
 
-	error = set - in;
-
+	error = set - in;    
 	P = error*Kp;
-
-	Integral += error*dt;
+	Integral = (float)(Integral+error);//*dt;
 
 	if(Integral>=maxI)
 	{
@@ -394,24 +481,23 @@ float PID(uint16_t input, uint16_t setpoint, uint16_t pKp,  uint16_t pKd, uint16
 	}
 	else if(Integral<=(-minI))
 	{
-		Integral =-minI;
+        Integral =-minI;
 	}
-
+    
 	I = Ki*Integral;
-
-	Derevative = (error-PreError)/dt;
+	Derevative = (error-PreError);//dt;
 	D = Kd*Derevative;
 
 	out = P+I+D;
 
 	if(out>max)
 	{
-		Integral+=max-out;
+		//Integral+=max-out;
 		out = max;
 	}
 	else if(out<min)
 	{
-		Integral+=min-out;
+		//Integral+=min-out;
 		out=min;
 	}
 	PreError = error;
@@ -435,23 +521,45 @@ uint8_t TIM5_CallBack()//Функция обработки срабатыван�
         uint16_t Sum_sr = arraySum/QuntityFilterRUD;
         usRegAnalog[0]=Sum_sr;
         uint16_t deltaRUD_min;
-        if(usRegAnalog[2]>Sum_sr)
+        
+        if(usRegAnalog[1]>usRegAnalog[2])
         {
-            //если 0 значение руд ниже текущего значения потенциометра, то руд 0
-            deltaRUD_min=0;
+            //Для нормального позиционирования руд
+            if(usRegAnalog[2]>Sum_sr)
+            {
+                //если 0 значение руд ниже текущего значения потенциометра, то руд 0
+                deltaRUD_min=0;
+            }
+            else
+            {
+                //если текущее значние потенциометра выше значения 0, то руд считаем
+                deltaRUD_min = Sum_sr-usRegAnalog[2];
+            }
+            //учитываем изменение диапазона при уставках 0 и 100
+            RUD=deltaRUD_min*100/(usRegAnalog[1]-usRegAnalog[2]);//смещение РУД
         }
         else
         {
-            //если текущее значние потенциометра выше значения 0, то руд считаем
-            deltaRUD_min = Sum_sr-usRegAnalog[2];
+            //Для инвертированого канала
+            if(usRegAnalog[1]>Sum_sr)
+            {
+                //если 0 значение руд ниже текущего значения потенциометра, то руд 0
+                deltaRUD_min=0;
+            }
+            else
+            {
+                //если текущее значние потенциометра выше значения 0, то руд считаем
+                deltaRUD_min = Sum_sr-usRegAnalog[1];
+            }
+            //учитываем изменение диапазона при уставках 0 и 100
+            RUD=100-deltaRUD_min*100/(usRegAnalog[2]-usRegAnalog[1]);//смещение РУД
         }
-        //учитываем изменение диапазона при уставках 0 и 100
-        RUD=deltaRUD_min*100/(usRegAnalog[1]-usRegAnalog[2]);//смещение РУД
-        if(RUD<=0)
+
+        if(RUD<=0 && RUD>200)
         {
             RUD=0;
         }
-        if(RUD>100)
+        else if(RUD>100 && RUD<200)
         {
             RUD=100;
         }
@@ -657,7 +765,7 @@ static void MX_USART1_UART_Init(void)
 
 uint16_t SetPWM_agr(Agregate_Name name, uint16_t setPWM)
 {
-    if(ReadPin_C(name)==Prem_ON)
+    if(ReadPin_C(name)==Agr_On)
     {        
         usRegAnalog[name+11]=setPWM;
         return setPWM;
@@ -857,8 +965,8 @@ void HAL_CAN_RxFifo1MsgPendingCallback(CAN_HandleTypeDef *hcan)
             PressureOil_fact = RxData[3]*4;
             usRegAnalog[16] = PressureOil_fact;
             usRegAnalog[4]=(uint16_t)PID(PressureOil_fact, usRegAnalog[3], usRegAnalog[5],  usRegAnalog[7], usRegAnalog[6],
-                usRegAnalog[8], usRegAnalog[9], usRegAnalog[11], usRegAnalog[10], 0.05);//вычисление сигнала на маслонасос через пид
-            if(FLAG_Successful_Launch==1 || ReadPin_C(0)==Prem_ON)
+                usRegAnalog[8], usRegAnalog[9], usRegAnalog[11], usRegAnalog[10], 0.5);//вычисление сигнала на маслонасос через пид
+            if((FLAG_Successful_Launch==1 || ReadPin_C(0)==Prem_ON) && usRegAnalog[19]==1)
             {
                 //если вкл зажигание
               PWM_NP(SetPWM_agr(AGR_NP, usRegAnalog[4]) );//устанавливаем значение маслонасоса  
@@ -906,6 +1014,16 @@ eMBErrorCode eMBRegHoldingCB(UCHAR * pucRegBuffer, USHORT usAddress, USHORT usNR
     else if(eMode == MB_REG_WRITE)
     {
       usRegAnalog[usAddress-1]= pucRegBuffer[0]<<8 | pucRegBuffer[1];
+      if(usAddress==30)
+      {
+          if(usRegAnalog[29]==1)
+          {
+            Flash_Write(SectorFlash_7, FLASH_SECTOR_7, usRegAnalog, REG_INPUT_NUMBER_REGS);
+            usRegAnalog[29]=0;
+          }
+          
+      }
+      
     }
     else
     {

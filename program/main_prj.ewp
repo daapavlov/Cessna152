@@ -230,7 +230,7 @@
                 </option>
                 <option>
                     <name>CCPreprocLine</name>
-                    <state>0</state>
+                    <state>1</state>
                 </option>
                 <option>
                     <name>CCListCFile</name>
@@ -342,8 +342,9 @@
                     <state>$PROJ_DIR$\CMSIS</state>
                     <state>$PROJ_DIR$\HAL\Inc</state>
                     <state>$PROJ_DIR$\Inc</state>
-                    <state>$PROJ_DIR$\modbus\include</state>
+                    <state>$PROJ_DIR$\modbus</state>
                     <state>$PROJ_DIR$\modbus\functions</state>
+                    <state>$PROJ_DIR$\modbus\include</state>
                     <state>$PROJ_DIR$\modbus\port</state>
                     <state>$PROJ_DIR$\modbus\rtu</state>
                 </option>
@@ -361,7 +362,7 @@
                 </option>
                 <option>
                     <name>CCOptLevel</name>
-                    <state>0</state>
+                    <state>1</state>
                 </option>
                 <option>
                     <name>CCOptStrategy</name>
@@ -370,7 +371,7 @@
                 </option>
                 <option>
                     <name>CCOptLevelSlave</name>
-                    <state>0</state>
+                    <state>1</state>
                 </option>
                 <option>
                     <name>CCPosIndRopi</name>
@@ -2165,6 +2166,12 @@
                 <name>$PROJ_DIR$\HAL\Inc\stm32f4xx_hal_dma.h</name>
             </file>
             <file>
+                <name>$PROJ_DIR$\HAL\Inc\stm32f4xx_hal_flash.h</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\HAL\Inc\stm32f4xx_hal_flash_ex.h</name>
+            </file>
+            <file>
                 <name>$PROJ_DIR$\HAL\Inc\stm32f4xx_hal_gpio.h</name>
             </file>
             <file>
@@ -2205,6 +2212,12 @@
             </file>
             <file>
                 <name>$PROJ_DIR$\HAL\Src\stm32f4xx_hal_dma.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\HAL\Src\stm32f4xx_hal_flash.c</name>
+            </file>
+            <file>
+                <name>$PROJ_DIR$\HAL\Src\stm32f4xx_hal_flash_ex.c</name>
             </file>
             <file>
                 <name>$PROJ_DIR$\HAL\Src\stm32f4xx_hal_gpio.c</name>
